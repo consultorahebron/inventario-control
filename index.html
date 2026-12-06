@@ -313,7 +313,10 @@ let guardando = false;
 async function solicitarInventario(opciones) {
   const respuesta = await fetch('/api/inventario', opciones);
   if (respuesta.status === 404 || respuesta.redirected) {
-    throw new Error('La API del inventario no está disponible en esta dirección. Inicia el servidor con npm.cmd start y abre http://127.0.0.1:3000.');
+    const ayuda = ['localhost', '127.0.0.1'].includes(location.hostname)
+      ? 'Inicia el servidor con npm.cmd start y abre http://127.0.0.1:3000.'
+      : 'Abre la URL del Web Service de Node que ejecuta npm start.';
+    throw new Error('La API del inventario no está disponible en esta dirección. ' + ayuda);
   }
   const tipo = respuesta.headers.get('content-type') ?? '';
   if (!tipo.toLowerCase().includes('application/json')) {

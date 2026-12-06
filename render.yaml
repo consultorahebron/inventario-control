@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: control-inventarios-web
+    runtime: node
+    region: oregon
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        sync: false
