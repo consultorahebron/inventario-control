@@ -307,9 +307,79 @@ function avisar(texto, error = false) {
   $('aviso').classList.toggle('error', error);
 }
 
+let estado;
+let guardando = false;
+
+async function solicitarInventario(opciones) {
+  const respuesta = await fetch('/api/inventario', opciones);
+  const contenido = await respuesta.json();
+  if (!respuesta.ok) {
+    throw Object.assign(new Error(contenido.error || 'No se pudo acceder al inventario.'), {
+      estadoHttp: respuesta.status
+    });
+  }
+  return contenido;
+}
+
 function leer() {
-  const guardado = localStorage.getItem(clave);
-  const datos = guardado === null ? { productos: [], movimientos: [] } : JSON.parse(guardado);
+  if (!estado?.datos) throw new Error('El inventario aún no está disponible.');
+  return structuredClone(estado.datos);
+}
+
+async function guardarInventario(datos) {
+  if (!estado) throw new Error('El inventario aún no está disponible.');
+  if (guardando) throw new Error('Espera a que termine el guardado en curso.');
+  guardando = true;
+  try {
+    const { version } = await solicitarInventario({
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ datos, version: estado.version })
+    });
+    estado = { datos, version };
+  } catch (error) {
+    if (error.estadoHttp === 409) {
+      estado = await solicitarInventario();
+      actualizar();
+    }
+    throw error;
+  } finally {
+    guardando = false;
+  }
+}
+
+async function cargarInventario() {
+  try {
+    estado = await solicitarInventario();
+    let guardado = null;
+    if (estado.datos === null) {
+      try {
+        guardado = localStorage.getItem(clave);
+      } catch {
+        // El navegador puede bloquear el acceso al almacenamiento local.
+      }
+    }
+    const datos = estado.datos ?? (guardado === null
+      ? { productos: [], movimientos: [] }
+      : JSON.parse(guardado));
+    const necesitaGuardar = estado.datos === null || !datos.repuestosInicialesCargados
+      || datos.productos?.some(p => !p.codigo);
+    prepararInventario(datos);
+    if (necesitaGuardar) {
+      try {
+        await guardarInventario(datos);
+      } catch (error) {
+        if (error.estadoHttp !== 409 || !estado.datos) throw error;
+      }
+    }
+    actualizar();
+  } catch (error) {
+    estado = undefined;
+    avisar('No se pudo cargar el inventario desde PostgreSQL. ' + error.message, true);
+  }
+}
+
+function prepararInventario(datos) {
   if (!Array.isArray(datos.productos) || !Array.isArray(datos.movimientos)) {
     throw new Error('No se pudo leer el inventario guardado.');
   }
@@ -328,12 +398,7 @@ function leer() {
     }
     datos.repuestosInicialesCargados = true;
   }
-  const asignarCodigos = datos.productos.some(p => !p.codigo);
-  if (asignarCodigos) completarCodigos(datos.productos);
-  if (cargarRepuestos || asignarCodigos) {
-    localStorage.setItem(clave, JSON.stringify(datos));
-  }
-  return datos;
+  if (datos.productos.some(p => !p.codigo)) completarCodigos(datos.productos);
 }
 
 function completarCodigos(productos) {
@@ -413,7 +478,7 @@ function botonAjuste(producto) {
   });
 }
 
-function guardarAjuste(evento) {
+async function guardarAjuste(evento) {
   evento.preventDefault();
   const formulario = evento.currentTarget;
   try {
@@ -433,7 +498,7 @@ function guardarAjuste(evento) {
         recalcularProducto(producto, datos.movimientos);
       }
     }
-    localStorage.setItem(clave, JSON.stringify(datos));
+    await guardarInventario(datos);
   } catch (error) {
     $('errorAjuste').textContent = error.message;
     return;
@@ -458,7 +523,7 @@ function botonCompra(compra, indice, productos, nombre) {
   });
 }
 
-function guardarCompra(evento) {
+async function guardarCompra(evento) {
   evento.preventDefault();
   const formulario = evento.currentTarget;
   try {
@@ -475,7 +540,7 @@ function guardarCompra(evento) {
     Object.assign(compra, { producto: producto.id, cantidad, costo: importe(cantidad * precio) });
     recalcularProducto(anterior, datos.movimientos);
     if (producto !== anterior) recalcularProducto(producto, datos.movimientos);
-    localStorage.setItem(clave, JSON.stringify(datos));
+    await guardarInventario(datos);
   } catch (error) {
     $('errorCompra').textContent = error.message;
     return;
@@ -494,7 +559,7 @@ function campos() {
   $('salida').elements.precio.disabled = !venta;
 }
 
-function registrar(evento, esCompra) {
+async function registrar(evento, esCompra) {
   evento.preventDefault();
   const formulario = evento.currentTarget;
   const valores = new FormData(formulario);
@@ -538,7 +603,7 @@ function registrar(evento, esCompra) {
     }
 
     datos.movimientos.push({ fecha: hoy(), producto: producto.id, tipo, cantidad: unidades, costo, ingreso });
-    localStorage.setItem(clave, JSON.stringify(datos));
+    await guardarInventario(datos);
   } catch (error) {
     avisar(error.message || 'No se pudo guardar el movimiento.', true);
     return;
@@ -616,7 +681,7 @@ function actualizar() {
   try {
     datos = leer();
   } catch (error) {
-    avisar('No se pudo abrir el inventario guardado en este navegador.', true);
+    avisar('El inventario aún no está disponible.', true);
     return;
   }
 
@@ -735,12 +800,15 @@ $('todo').addEventListener('click', () => {
   $('hasta').value = '';
   actualizar();
 });
-window.addEventListener('storage', evento => {
-  if (evento.key === clave || evento.key === null) actualizar();
-});
-
 $('fecha').value = hoy();
-actualizar();
+if (location.protocol === 'file:') {
+  avisar('Abre el inventario desde http://127.0.0.1:3000 con el servidor iniciado.', true);
+} else {
+  avisar('Cargando inventario…');
+  cargarInventario().then(() => {
+    if (estado) avisar('');
+  });
+}
 </script>
 </body>
 </html>
