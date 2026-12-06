@@ -312,7 +312,19 @@ let guardando = false;
 
 async function solicitarInventario(opciones) {
   const respuesta = await fetch('/api/inventario', opciones);
-  const contenido = await respuesta.json();
+  if (respuesta.status === 404 || respuesta.redirected) {
+    throw new Error('La API del inventario no está disponible en esta dirección. Inicia el servidor con npm.cmd start y abre http://127.0.0.1:3000.');
+  }
+  const tipo = respuesta.headers.get('content-type') ?? '';
+  if (!tipo.toLowerCase().includes('application/json')) {
+    throw new Error(`La API devolvió una respuesta inesperada (HTTP ${respuesta.status}). Comprueba la dirección del servidor del inventario.`);
+  }
+  let contenido;
+  try {
+    contenido = await respuesta.json();
+  } catch {
+    throw new Error('La respuesta de la API del inventario contiene JSON inválido.');
+  }
   if (!respuesta.ok) {
     throw Object.assign(new Error(contenido.error || 'No se pudo acceder al inventario.'), {
       estadoHttp: respuesta.status
@@ -375,7 +387,7 @@ async function cargarInventario() {
     actualizar();
   } catch (error) {
     estado = undefined;
-    avisar('No se pudo cargar el inventario desde PostgreSQL. ' + error.message, true);
+    avisar('No se pudo cargar el inventario. ' + error.message, true);
   }
 }
 
