@@ -10,3 +10,5 @@ services:
     envVars:
       - key: DATABASE_URL
         sync: false
+      - key: INVENTARIO_USUARIOS
+        sync: false

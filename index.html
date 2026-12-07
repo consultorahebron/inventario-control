@@ -29,6 +29,14 @@
   #aviso:empty { display: none; }
   #aviso { padding: 10px 12px; background: #dff2e9; border-radius: 8px; }
   #aviso.error { background: #fce5e1; color: #86251e; }
+  #abrirFactura { background: #17567a; color: white; border-color: #17567a; font-weight: 700; margin-bottom: 16px; }
+  #abrirFactura:hover { background: #124560; }
+  #nuevaFactura { border: 1px solid #d5e1e6; border-radius: 10px; padding: 16px; margin-bottom: 22px; }
+  details { margin-bottom: 22px; }
+  summary { cursor: pointer; font-weight: 700; margin-bottom: 12px; }
+  .factura-linea { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin: 0 0 12px; padding: 12px; }
+  .factura-linea input[type="number"] { width: 145px; }
+  #facturaLineas { width: 100%; }
 </style>
 </head>
 <body>
@@ -42,11 +50,12 @@
     <button type="button" data-panel="diario" aria-pressed="false">Reportes diarios</button>
     <button type="button" data-panel="producto" aria-pressed="false">Costos y ganancias por producto</button>
   </nav>
+  <p id="cuenta"></p>
   <p id="aviso" role="status"></p>
 
   <section id="compras">
     <h2>Compras</h2>
-    <div class="filtros"><label>Buscar producto por código o nombre <input id="buscarCompra" type="search"></label></div>
+    <div class="filtros"><label>Buscar por código, nombre, moto o ubicación <input id="buscarCompra" type="search"></label></div>
     <form id="compra">
       <label>Producto <select id="productoCompra" name="id"></select></label>
       <label id="campoNombre">Nombre del producto <input name="nombre" maxlength="100" required></label>
@@ -54,6 +63,39 @@
       <label>Costo unitario (Bs) <input name="precio" type="number" min="0" max="1000000" step="0.01" required></label>
       <button type="submit">Registrar compra</button>
     </form>
+    <button type="button" id="abrirFactura" aria-controls="nuevaFactura" aria-expanded="false">
+      <span aria-hidden="true">＋</span> Añadir factura de compra
+    </button>
+    <div id="nuevaFactura" hidden>
+      <label>Importar factura SIAT en XML <input id="archivoFactura" type="file" accept=".xml,application/xml,text/xml"></label>
+      <p>Importa el XML o ingresa los productos manualmente. Revisa las líneas antes de guardar.</p>
+      <form id="formFactura">
+        <label>Proveedor <input name="proveedor" maxlength="200" required></label>
+        <label>NIT del proveedor <input name="nit" inputmode="numeric" pattern="[0-9]+" maxlength="30"></label>
+        <label>N.º de factura <input name="numero" maxlength="60" required></label>
+        <label>Fecha de factura <input name="fecha" type="date" required></label>
+        <div id="facturaLineas"></div>
+        <button id="agregarLineaFactura" type="button">Añadir producto</button>
+        <strong id="totalFactura" aria-live="polite"></strong>
+        <button type="submit">Guardar factura y actualizar inventario</button>
+      </form>
+      <p id="avisoFactura" role="status"></p>
+      <template id="plantillaLineaFactura">
+        <fieldset class="factura-linea">
+          <legend>Producto</legend>
+          <label>Código interno existente <input name="codigo" list="productosFactura" placeholder="Ej. REP-0001"></label>
+          <label>Nombre del producto <input name="nombre" maxlength="100" required></label>
+          <label>Unidades <input name="cantidad" type="number" min="1" max="1000000000" step="1" required></label>
+          <label>Subtotal neto (Bs) <input name="subtotal" type="number" min="0" step="0.01" required></label>
+          <button type="button" data-quitar>Quitar</button>
+        </fieldset>
+      </template>
+      <datalist id="productosFactura"></datalist>
+    </div>
+    <details>
+      <summary>Historial de facturas</summary>
+      <div id="listaFacturas" class="tabla"></div>
+    </details>
     <h3>Historial de compras</h3>
     <div id="listaCompras" class="tabla"></div>
     <dialog id="editarCompra" aria-labelledby="tituloEditarCompra">
@@ -71,7 +113,7 @@
 
   <section id="salidas" hidden>
     <h2>Salidas</h2>
-    <div class="filtros"><label>Buscar producto por código o nombre <input id="buscarSalida" type="search"></label></div>
+    <div class="filtros"><label>Buscar por código, nombre, moto o ubicación <input id="buscarSalida" type="search"></label></div>
     <form id="salida">
       <label>Producto <select id="productoSalida" name="id" required></select></label>
       <label>Unidades <input name="unidades" type="number" min="1" max="1000000000" step="1" required></label>
@@ -94,7 +136,7 @@
   <section id="ventas" hidden>
     <h2>Historial de ventas por producto</h2>
     <div class="filtros">
-      <label>Buscar producto por código o nombre <input id="buscarVentas" type="search"></label>
+      <label>Buscar por código, nombre, moto o ubicación <input id="buscarVentas" type="search"></label>
       <label>Producto <select id="productoVentas"></select></label>
     </div>
     <div id="resumenVentas" class="resumen"></div>
@@ -104,13 +146,32 @@
   <section id="saldos" hidden>
     <h2>Saldos de inventario</h2>
     <div id="resumenSaldos" class="resumen"></div>
-    <div class="filtros"><label>Buscar producto por código o nombre <input id="buscar" type="search"></label></div>
+    <div class="filtros"><label>Buscar por código, nombre, moto o ubicación <input id="buscar" type="search"></label></div>
+
+    <div class="filtros">
+      <label><input id="soloBajo" type="checkbox"> Solo stock bajo</label>
+      <button type="button" id="exportarSaldos">Exportar saldos CSV</button>
+      <button type="button" id="exportarMovimientos">Exportar movimientos CSV</button>
+    </div>
+    <div data-admin hidden>
+      <form id="importar">
+        <label>Catálogo CSV <input name="archivo" type="file" accept=".csv,text/csv" required></label>
+        <button type="submit">Importar catálogo</button>
+        <button type="button" id="plantilla">Descargar plantilla CSV</button>
+        <button type="button" id="exportarAuditoria">Exportar auditoría</button>
+      </form>
+      <p>Importa productos nuevos. Guarda el archivo de Excel como CSV UTF-8 antes de cargarlo.</p>
+    </div>
     <div id="listaSaldos" class="tabla"></div>
     <dialog id="ajusteInicial" aria-labelledby="tituloAjuste">
       <h3 id="tituloAjuste">Modificar producto</h3>
       <form id="formAjuste">
         <label>Nombre del producto <input name="nombre" maxlength="100" required></label>
-        <label id="campoAjusteUnidades">Unidades iniciales <input name="unidades" type="number" min="0" max="1000000000" step="1" required></label>
+
+        <label>Código original <input name="original" maxlength="100"></label>
+        <label>Compatibilidad <input name="compatibilidad" maxlength="250" placeholder="Ej. Suzuki GN 125"></label>
+        <label>Estante o ubicación <input name="ubicacion" maxlength="100"></label>
+        <label>Stock mínimo <input name="minimo" type="number" min="0" max="1000000000" value="0" required></label>
         <button type="submit">Guardar</button>
         <button type="button" id="cancelarAjuste">Cancelar</button>
       </form>
@@ -134,172 +195,36 @@
     </div>
     <div id="listaProductos" class="tabla"></div>
   </section>
+
+  <dialog id="operacion" aria-labelledby="tituloOperacion">
+    <h3 id="tituloOperacion"></h3>
+    <form id="formOperacion">
+      <label id="etiquetaCantidad">Unidades</label>
+      <input name="cantidad" id="cantidadOperacion" type="number" min="0" max="1000000000" step="1" required aria-labelledby="etiquetaCantidad">
+      <label id="motivoAjuste">Motivo <input name="motivo" maxlength="250"></label>
+      <label id="precioAjuste">Costo unitario de las unidades añadidas (Bs)
+        <input name="precio" type="number" min="0" max="1000000" step="0.01" value="0">
+      </label>
+      <button type="submit">Guardar</button>
+      <button type="button" id="cancelarOperacion">Cancelar</button>
+    </form>
+    <p id="errorOperacion" role="alert"></p>
+  </dialog>
 </main>
 
 <script>
 'use strict';
 
 const $ = id => document.getElementById(id);
-const clave = 'inventario-local-v1';
 const formato = new Intl.NumberFormat('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dinero = centavos => 'Bs ' + formato.format(centavos / 100);
-const tipos = { compra: 'Compra', venta: 'Venta', merma: 'Merma', uso: 'Uso interno' };
+const tipos = { compra: 'Compra', venta: 'Venta', merma: 'Merma', uso: 'Uso interno', devolucionVenta: 'Devolución de venta',
+  devolucionCompra: 'Devolución a proveedor', ajusteEntrada: 'Ajuste de entrada', ajusteSalida: 'Ajuste de salida' };
 const motivos = { Venta: 'venta', Merma: 'merma', 'Uso interno': 'uso' };
-const repuestosIniciales = [
-    "Embrague GN 125",
-    "Acelerador GN 125",
-    "Acelerador Boxer",
-    "Acelerador TVS 150",
-    "Acelerador Bros",
-    "Acelerador CG 150",
-    "Embrague motocarr(o)",
-    "Embrague MAX100",
-    "Embrague CG1",
-    "Acelerador motocarr(o)",
-    "Acelerador AX100",
-    "Acelerador CGL",
-    "Velocímetro CG1",
-    "Cable de freno CG1",
-    "Velocímetro NXE",
-    "Velocímetro XR",
-    "Velocímetro Boxer",
-    "Velocímetro Bros",
-    "Velocímetro GN 125",
-    "Acelerador Eco 150",
-    "Filtro de aceite KTM Duke",
-    "Pistón CG1",
-    "Pistón Bros 200 0,50",
-    "Pistón GN 150 0,50",
-    "Pistón 200 estándar",
-    "Pistón 250 0,50",
-    "Pistón 150 0,50",
-    "Pistón HN… 160 0,50",
-    "Viela BM 150 cc",
-    "Viela CG 150",
-    "Viela CB 125",
-    "Cable velocímetro C81",
-    "Bomba de aceite",
-    "Cadena 428H",
-    "Palanca de embrague",
-    "Palanca de freno",
-    "Medidor de aceite",
-    "Palanca de caja de cambio",
-    "Eje de piñón",
-    "Motor de arranque 250 9T",
-    "Bobina de magneto TVS",
-    "Bobina de baja XR 150",
-    "Motor de arranque BN 150",
-    "Bobina de baja Bit 6",
-    "Bobina de baja GN 125 4H",
-    "Bobina de baja Navi",
-    "Bobina de baja CG 8N",
-    "Cilindro",
-    "Filtro de aceite YS BM",
-    "Porta disco completo",
-    "Carburador 150 PZ27",
-    "Carburador PZ30",
-    "Carburador Bit",
-    "Carburador Boxer",
-    "Carburador PZ35",
-    "Retén 30-42-10,5",
-    "Retén de velocímetro XR 150",
-    "Kit rectificador motor 110 cc",
-    "Retén motor CG 150",
-    "Manija DT 175",
-    "Retén de motor WJ 125",
-    "Retén de motor Bit",
-    "Retén de motor Boxer",
-    "Engranaje velocímetro Boxer",
-    "Engranaje velocímetro XR + Titán",
-    "Engranaje velocímetro Bit",
-    "Engranaje velocímetro CG1",
-    "Engranaje velocímetro GN 125",
-    "Engranaje velocímetro Eco 150",
-    "Engranaje velocímetro CGL",
-    "Chapa de contacto (llave)",
-    "Chapa CG 125",
-    "Chapa Boxer",
-    "Tapa de tanque Bros",
-    "Tapa de tanque CG1",
-    "Tapa de tanque Boxer",
-    "Filtro de aire Bros",
-    "Filtro de aire Boxer",
-    "Filtro de aire Cóndor",
-    "Filtro de aire XR",
-    "Filtro de aire CG1",
-    "Filtro de aire Eco",
-    "Rodamiento 6201",
-    "Rodamiento 6202",
-    "Rodamiento 6203",
-    "Rodamiento 6204",
-    "Rodamiento 6005",
-    "Rodamiento 6004",
-    "Rodamiento 6003",
-    "Rodamiento 6301",
-    "Rodamiento 6302",
-    "Rodamiento 6304",
-    "Rodamiento 6300",
-    "Rodamiento 6305",
-    "Cargador de teléfono",
-    "Porta teléfono",
-    "Foco tres patas",
-    "Foco bola",
-    "Foco quemador",
-    "Foco UCA",
-    "Foco stop",
-    "Intermitente",
-    "Fusible 10",
-    "Fusible 15",
-    "Fusible 25",
-    "Fusible 30",
-    "Fusible tubo",
-    "Porta fusible",
-    "Interruptor de encendido",
-    "Bombín de embrague",
-    "Juego de goma portacorona",
-    "Goma de porta",
-    "Goma tapa boquilla",
-    "Pasta de balancines BM",
-    "Seguro de válvula",
-    "Bendix 57T",
-    "Bendix 60T",
-    "Bocina de foco XR negra",
-    "Cámara 17",
-    "Rotor de aceite 150",
-    "Rotor de aceite 200",
-    "Pastilla de freno Biz",
-    "Pastilla de freno TVS",
-    "Pastilla de freno CB1",
-    "Pastilla de freno XR",
-    "Pastilla de freno Hero",
-    "Pastilla de freno redonda",
-    "Pastilla de freno GN 125",
-    "Mordaza de freno",
-    "Bomba de freno delantero",
-    "Bomba de freno trasero",
-    "Cauchos de telescopio Bros",
-    "Cauchos de telescopio CGL",
-    "Empaquetadura completa 200",
-    "Sello de escape normal",
-    "Sello de escape Boxer / Navi",
-    "Chavotillo suelto",
-    "Monito de anillo",
-    "Cushon de boya",
-    "Correa Navi",
-    "Correa scooter",
-    "Monoshock",
-    "Porta pieza",
-    "Foco LED (tres patas)",
-    "Foco LED (2 cables)",
-    "Cilindro BH 125 cc",
-    "Tensor de cadenilla Boxer",
-    "Perno (kit) de plásticos"
-];
-
 function hoy() {
-  const fecha = new Date();
-  return [fecha.getFullYear(), fecha.getMonth() + 1, fecha.getDate()]
-    .map(numero => String(numero).padStart(2, '0')).join('-');
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/La_Paz', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).format(new Date());
 }
 
 function avisar(texto, error = false) {
@@ -307,27 +232,22 @@ function avisar(texto, error = false) {
   $('aviso').classList.toggle('error', error);
 }
 
+
 let estado;
 let guardando = false;
 
-async function solicitarInventario(opciones) {
-  const respuesta = await fetch('/api/inventario', opciones);
+async function solicitarInventario(opciones, ruta = '/api/inventario') {
+  const respuesta = await fetch(ruta, opciones);
   if (respuesta.status === 404 || respuesta.redirected) {
     const ayuda = ['localhost', '127.0.0.1'].includes(location.hostname)
       ? 'Inicia el servidor con npm.cmd start y abre http://127.0.0.1:3000.'
       : 'Abre la URL del Web Service de Node que ejecuta npm start.';
     throw new Error('La API del inventario no está disponible en esta dirección. ' + ayuda);
   }
-  const tipo = respuesta.headers.get('content-type') ?? '';
-  if (!tipo.toLowerCase().includes('application/json')) {
-    throw new Error(`La API devolvió una respuesta inesperada (HTTP ${respuesta.status}). Comprueba la dirección del servidor del inventario.`);
+  if (!(respuesta.headers.get('content-type') ?? '').toLowerCase().includes('application/json')) {
+    throw new Error('La API devolvió una respuesta inesperada (HTTP ' + respuesta.status + ').');
   }
-  let contenido;
-  try {
-    contenido = await respuesta.json();
-  } catch {
-    throw new Error('La respuesta de la API del inventario contiene JSON inválido.');
-  }
+  const contenido = await respuesta.json();
   if (!respuesta.ok) {
     throw Object.assign(new Error(contenido.error || 'No se pudo acceder al inventario.'), {
       estadoHttp: respuesta.status
@@ -337,21 +257,20 @@ async function solicitarInventario(opciones) {
 }
 
 function leer() {
-  if (!estado?.datos) throw new Error('El inventario aún no está disponible.');
-  return structuredClone(estado.datos);
+  if (!estado) throw new Error('El inventario aún no está disponible.');
+  return estado.datos;
 }
 
-async function guardarInventario(datos) {
+async function guardarInventario(entrada, version = estado?.version) {
   if (!estado) throw new Error('El inventario aún no está disponible.');
   if (guardando) throw new Error('Espera a que termine el guardado en curso.');
   guardando = true;
   try {
-    const { version } = await solicitarInventario({
-      method: 'PUT',
+    estado = await solicitarInventario({
+      method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ datos, version: estado.version })
+      body: JSON.stringify({ ...entrada, version })
     });
-    estado = { datos, version };
   } catch (error) {
     if (error.estadoHttp === 409) {
       estado = await solicitarInventario();
@@ -366,63 +285,12 @@ async function guardarInventario(datos) {
 async function cargarInventario() {
   try {
     estado = await solicitarInventario();
-    let guardado = null;
-    if (estado.datos === null) {
-      try {
-        guardado = localStorage.getItem(clave);
-      } catch {
-        // El navegador puede bloquear el acceso al almacenamiento local.
-      }
-    }
-    const datos = estado.datos ?? (guardado === null
-      ? { productos: [], movimientos: [] }
-      : JSON.parse(guardado));
-    const necesitaGuardar = estado.datos === null || !datos.repuestosInicialesCargados
-      || datos.productos?.some(p => !p.codigo);
-    prepararInventario(datos);
-    if (necesitaGuardar) {
-      try {
-        await guardarInventario(datos);
-      } catch (error) {
-        if (error.estadoHttp !== 409 || !estado.datos) throw error;
-      }
-    }
+    for (const bloque of document.querySelectorAll('[data-admin]')) bloque.hidden = !estado.administrador;
+    $('cuenta').textContent = 'Usuario: ' + estado.usuario;
     actualizar();
+    avisar('');
   } catch (error) {
-    estado = undefined;
     avisar('No se pudo cargar el inventario. ' + error.message, true);
-  }
-}
-
-function prepararInventario(datos) {
-  if (!Array.isArray(datos.productos) || !Array.isArray(datos.movimientos)) {
-    throw new Error('No se pudo leer el inventario guardado.');
-  }
-  const cargarRepuestos = !datos.repuestosInicialesCargados;
-  if (cargarRepuestos) {
-    const existentes = new Map(datos.productos.map(p => [p.nombre.trim().toLowerCase(), p]));
-    for (const nombre of repuestosIniciales) {
-      const existente = existentes.get(nombre.toLowerCase());
-      if (existente) {
-        existente.saldoInicial = 2;
-        recalcularProducto(existente, datos.movimientos);
-      } else {
-        datos.productos.push({ id: 'repuesto-' + (datos.productos.length + 1),
-          nombre, saldoInicial: 2, stock: 2, valor: 0 });
-      }
-    }
-    datos.repuestosInicialesCargados = true;
-  }
-  if (datos.productos.some(p => !p.codigo)) completarCodigos(datos.productos);
-}
-
-function completarCodigos(productos) {
-  let ultimo = 0;
-  for (const producto of productos) {
-    if (producto.codigo) ultimo = Math.max(ultimo, Number(producto.codigo.slice(4)));
-  }
-  for (const producto of productos) {
-    if (!producto.codigo) producto.codigo = 'REP-' + String(++ultimo).padStart(4, '0');
   }
 }
 
@@ -431,63 +299,34 @@ function etiquetaProducto(producto) {
 }
 
 function buscarProductos(productos, campo) {
-  const busqueda = $(campo).value.trim().toLowerCase();
-  return productos.filter(p => p.codigo.toLowerCase().includes(busqueda) ||
-    p.nombre.toLowerCase().includes(busqueda));
+  const terminos = $(campo).value.trim().toLowerCase().split(/\s+/);
+  return productos.filter(p => {
+    const contenido = [p.codigo, p.nombre, p.original, p.compatibilidad, p.ubicacion].join(' ').toLowerCase();
+    return terminos.every(termino => contenido.includes(termino));
+  });
 }
 
-function enteroPositivo(valor) {
-  if (!Number.isSafeInteger(valor) || valor <= 0) {
-    throw new Error('Ingresa una cantidad entera mayor que cero.');
-  }
-  return valor;
+function precioCentavos(valor) {
+  return Math.round(Number(valor) * 100);
 }
 
-function importe(valor) {
-  if (!Number.isSafeInteger(valor) || valor < 0) {
-    throw new Error('El importe está fuera del rango permitido.');
-  }
-  return valor;
-}
-
-function recalcularProducto(producto, movimientos) {
-  let stock = producto.saldoInicial ?? 0;
-  let valor = 0;
-  for (const m of movimientos) {
-    if (m.producto !== producto.id) continue;
-    if (m.tipo === 'compra') {
-      stock = enteroPositivo(stock + m.cantidad);
-      valor = importe(valor + m.costo);
-    } else {
-      if (m.cantidad > stock) {
-        throw new Error('El cambio dejaría una salida de ' + producto.nombre + ' sin existencias suficientes.');
-      }
-      m.costo = m.cantidad === stock ? valor : Math.round(valor / stock * m.cantidad);
-      stock -= m.cantidad;
-      valor -= m.costo;
-    }
-  }
-  Object.assign(producto, { stock, valor });
-}
-
-function botonModificar(etiqueta, abrir) {
+function botonAccion(texto, etiqueta, abrir) {
   const boton = document.createElement('button');
   boton.type = 'button';
-  boton.textContent = 'Modificar';
+  boton.textContent = texto;
   boton.setAttribute('aria-label', etiqueta);
   boton.addEventListener('click', abrir);
   return boton;
 }
 
 function botonAjuste(producto) {
-  return botonModificar('Modificar producto ' + producto.nombre, () => {
+  return botonAccion('Modificar', 'Modificar producto ' + producto.nombre, () => {
     const formulario = $('formAjuste');
-    const tieneSaldo = producto.saldoInicial !== undefined;
     formulario.dataset.producto = producto.id;
-    formulario.elements.nombre.value = producto.nombre;
-    formulario.elements.unidades.value = producto.saldoInicial ?? '';
-    formulario.elements.unidades.disabled = !tieneSaldo;
-    $('campoAjusteUnidades').hidden = !tieneSaldo;
+    formulario.dataset.version = estado.version;
+    for (const campo of ['nombre', 'original', 'compatibilidad', 'ubicacion', 'minimo']) {
+      formulario.elements[campo].value = producto[campo] ?? (campo === 'minimo' ? 0 : '');
+    }
     $('errorAjuste').textContent = '';
     $('ajusteInicial').showModal();
   });
@@ -496,38 +335,23 @@ function botonAjuste(producto) {
 async function guardarAjuste(evento) {
   evento.preventDefault();
   const formulario = evento.currentTarget;
+  const campos = Object.fromEntries(new FormData(formulario));
   try {
-    const datos = leer();
-    const producto = datos.productos.find(p => p.id === formulario.dataset.producto);
-    if (!producto) throw new Error('No se encontró el producto.');
-    const nombre = formulario.elements.nombre.value.trim();
-    if (!nombre) throw new Error('Escribe el nombre del producto.');
-    if (datos.productos.some(p => p.id !== producto.id && p.nombre.toLowerCase() === nombre.toLowerCase())) {
-      throw new Error('Ya existe un producto con ese nombre.');
-    }
-    producto.nombre = nombre;
-    if (producto.saldoInicial !== undefined) {
-      const unidades = importe(formulario.elements.unidades.valueAsNumber);
-      if (unidades !== producto.saldoInicial) {
-        producto.saldoInicial = unidades;
-        recalcularProducto(producto, datos.movimientos);
-      }
-    }
-    await guardarInventario(datos);
+    await guardarInventario({ accion: 'producto', producto: formulario.dataset.producto,
+      ...campos, minimo: Number(campos.minimo) }, Number(formulario.dataset.version));
+    $('ajusteInicial').close();
+    actualizar();
+    avisar('Producto actualizado.');
   } catch (error) {
     $('errorAjuste').textContent = error.message;
-    return;
   }
-  $('ajusteInicial').close();
-  avisar('Producto actualizado.');
-  actualizar();
 }
 
 function botonCompra(compra, indice, productos, nombre) {
-  return botonModificar('Modificar compra de ' + nombre + ' del ' + compra.fecha, () => {
+  return botonAccion('Modificar', 'Modificar compra de ' + nombre + ' del ' + compra.fecha, () => {
     const formulario = $('formEditarCompra');
     formulario.dataset.indice = indice;
-    formulario.dataset.original = JSON.stringify(compra);
+    formulario.dataset.version = estado.version;
     const selector = formulario.elements.producto;
     selector.replaceChildren(...productos.map(p => new Option(etiquetaProducto(p), p.id)));
     selector.value = compra.producto;
@@ -542,29 +366,70 @@ async function guardarCompra(evento) {
   evento.preventDefault();
   const formulario = evento.currentTarget;
   try {
-    const datos = leer();
-    const compra = datos.movimientos[Number(formulario.dataset.indice)];
-    if (compra?.tipo !== 'compra' || JSON.stringify(compra) !== formulario.dataset.original) {
-      throw new Error('La compra cambió. Cierra esta ventana y ábrela de nuevo.');
-    }
-    const anterior = datos.productos.find(p => p.id === compra.producto);
-    const producto = datos.productos.find(p => p.id === formulario.elements.producto.value);
-    if (!anterior || !producto) throw new Error('No se encontró el producto.');
-    const cantidad = enteroPositivo(formulario.elements.unidades.valueAsNumber);
-    const precio = importe(Math.round(formulario.elements.precio.valueAsNumber * 100));
-    Object.assign(compra, { producto: producto.id, cantidad, costo: importe(cantidad * precio) });
-    recalcularProducto(anterior, datos.movimientos);
-    if (producto !== anterior) recalcularProducto(producto, datos.movimientos);
-    await guardarInventario(datos);
+    await guardarInventario({
+      accion: 'editarCompra', indice: Number(formulario.dataset.indice),
+      producto: formulario.elements.producto.value, cantidad: formulario.elements.unidades.valueAsNumber,
+      precio: precioCentavos(formulario.elements.precio.value)
+    }, Number(formulario.dataset.version));
+    $('editarCompra').close();
+    actualizar();
+    avisar('Compra actualizada.');
   } catch (error) {
     $('errorCompra').textContent = error.message;
-    return;
   }
-  $('editarCompra').close();
-  avisar('Compra actualizada.');
-  actualizar();
 }
 
+function abrirOperacion(accion, etiqueta, ajustes) {
+  const formulario = $('formOperacion');
+  formulario.reset();
+  Object.assign(formulario.dataset, { accion, version: estado.version, ...ajustes });
+  const ajuste = accion === 'ajuste';
+  const cantidad = formulario.elements.cantidad;
+  cantidad.value = ajuste ? ajustes.stock : 1;
+  cantidad.min = ajuste ? 0 : 1;
+  cantidad.max = ajuste ? 1000000000 : ajustes.disponibles;
+  $('etiquetaCantidad').textContent = ajuste ? 'Existencias contadas' : 'Unidades devueltas';
+  $('tituloOperacion').textContent = etiqueta;
+  $('motivoAjuste').hidden = !ajuste;
+  formulario.elements.motivo.required = ajuste;
+  mostrarPrecioAjuste();
+  $('errorOperacion').textContent = '';
+  $('operacion').showModal();
+}
+
+function mostrarPrecioAjuste() {
+  const formulario = $('formOperacion');
+  const entrada = formulario.dataset.accion === 'ajuste'
+    && formulario.elements.cantidad.valueAsNumber > Number(formulario.dataset.stock);
+  $('precioAjuste').hidden = !entrada;
+  formulario.elements.precio.required = entrada;
+  formulario.elements.precio.disabled = !entrada;
+}
+
+function botonDevolucion(devueltas, movimiento, indice, nombre) {
+  const disponibles = movimiento.cantidad - devueltas;
+  if (!estado.administrador || disponibles <= 0) return '—';
+  return botonAccion('Devolver', 'Registrar devolución de ' + nombre, () =>
+    abrirOperacion('devolucion', 'Devolución de ' + nombre, { indice, disponibles }));
+}
+
+async function guardarOperacion(evento) {
+  evento.preventDefault();
+  const formulario = evento.currentTarget;
+  const { accion, version, producto, indice } = formulario.dataset;
+  const unidades = formulario.elements.cantidad.valueAsNumber;
+  try {
+    await guardarInventario(accion === 'ajuste'
+      ? { accion, producto, stock: unidades, motivo: formulario.elements.motivo.value,
+        precio: precioCentavos(formulario.elements.precio.value) }
+      : { accion, indice: Number(indice), cantidad: unidades }, Number(version));
+    $('operacion').close();
+    actualizar();
+    avisar('Movimiento registrado.');
+  } catch (error) {
+    $('errorOperacion').textContent = error.message;
+  }
+}
 function campos() {
   const nuevo = !$('productoCompra').value;
   $('campoNombre').hidden = !nuevo;
@@ -574,59 +439,156 @@ function campos() {
   $('salida').elements.precio.disabled = !venta;
 }
 
+
 async function registrar(evento, esCompra) {
   evento.preventDefault();
   const formulario = evento.currentTarget;
   const valores = new FormData(formulario);
 
   try {
-    const datos = leer();
-    const unidades = enteroPositivo(Number(valores.get('unidades')));
-    const tipo = esCompra ? 'compra' : motivos[valores.get('motivo')];
-    const precio = tipo === 'compra' || tipo === 'venta'
-      ? importe(Math.round(Number(valores.get('precio')) * 100))
-      : 0;
-    const id = valores.get('id');
-    let producto = datos.productos.find(p => p.id === id);
-    let costo = 0;
-    let ingreso = 0;
-
-    if (esCompra) {
-      if (!producto) {
-        const nombre = String(valores.get('nombre') || '').trim();
-        if (id || !nombre) throw new Error('Selecciona un producto o escribe el nombre de uno nuevo.');
-        if (datos.productos.some(p => p.nombre.toLowerCase() === nombre.toLowerCase())) {
-          throw new Error('Ese producto ya existe. Selecciónalo en la lista.');
-        }
-        producto = { id: String(datos.productos.length + 1), nombre, stock: 0, valor: 0 };
-        datos.productos.push(producto);
-        completarCodigos(datos.productos);
-      }
-      costo = importe(unidades * precio);
-      producto.stock = enteroPositivo(producto.stock + unidades);
-      producto.valor = importe(producto.valor + costo);
-    } else {
-      if (!producto || unidades > producto.stock) {
-        throw new Error('No hay existencias suficientes para esta salida.');
-      }
-      costo = unidades === producto.stock
-        ? producto.valor
-        : Math.round(producto.valor / producto.stock * unidades);
-      ingreso = tipo === 'venta' ? importe(unidades * precio) : 0;
-      producto.stock -= unidades;
-      producto.valor -= costo;
-    }
-
-    datos.movimientos.push({ fecha: hoy(), producto: producto.id, tipo, cantidad: unidades, costo, ingreso });
-    await guardarInventario(datos);
+    await guardarInventario({
+      accion: 'movimiento', tipo: esCompra ? 'compra' : motivos[valores.get('motivo')],
+      producto: valores.get('id'), nombre: valores.get('nombre') ?? '',
+      cantidad: Number(valores.get('unidades')), precio: precioCentavos(valores.get('precio'))
+    });
+    formulario.reset();
+    actualizar();
+    avisar('Movimiento registrado.');
   } catch (error) {
     avisar(error.message || 'No se pudo guardar el movimiento.', true);
-    return;
   }
+}
+function actualizarTotalFactura() {
+  const total = Array.from($('facturaLineas').querySelectorAll('[name="subtotal"]'))
+    .reduce((suma, campo) => suma + (precioCentavos(campo.value) || 0), 0);
+  $('totalFactura').textContent = 'Total factura: ' + dinero(total);
+}
 
-  formulario.reset();
-  avisar('Movimiento registrado.');
-  actualizar();
+function agregarLineaFactura(linea = {}) {
+  const contenedor = $('facturaLineas');
+  if (contenedor.children.length >= 500) return;
+  const fila = $('plantillaLineaFactura').content.firstElementChild.cloneNode(true);
+  const campo = nombre => fila.querySelector('[name="' + nombre + '"]');
+  fila.dataset.codigoProveedor = linea.codigoProveedor ?? '';
+  campo('nombre').value = linea.nombre ?? '';
+  campo('cantidad').value = linea.cantidad ?? '';
+  campo('subtotal').value = linea.subtotal === undefined ? '' : (linea.subtotal / 100).toFixed(2);
+  campo('codigo').value = linea.codigo ?? '';
+  const elegirProducto = () => {
+    const entrada = campo('codigo');
+    const codigo = entrada.value.trim().toUpperCase();
+    const producto = estado?.datos.productos.find(p => p.codigo === codigo);
+    entrada.setCustomValidity(codigo && !producto ? 'Selecciona un código existente o deja el campo vacío.' : '');
+    campo('nombre').readOnly = Boolean(producto);
+    if (producto) campo('nombre').value = producto.nombre;
+  };
+  elegirProducto();
+  campo('codigo').addEventListener('input', elegirProducto);
+  campo('subtotal').addEventListener('input', actualizarTotalFactura);
+  fila.querySelector('[data-quitar]').addEventListener('click', () => {
+    fila.remove();
+    if (!contenedor.children.length) agregarLineaFactura();
+    actualizarTotalFactura();
+  });
+  contenedor.append(fila);
+  return fila;
+}
+
+function leerFacturaXml(contenido) {
+  const documento = new DOMParser().parseFromString(contenido, 'application/xml');
+  if (documento.doctype || documento.querySelector('parsererror')) throw new Error('El XML de la factura no es válido.');
+  const hijos = (elemento, nombre) => Array.from(elemento?.children ?? []).filter(nodo => nodo.localName === nombre);
+  const valor = (elemento, nombre) => hijos(elemento, nombre)[0]?.textContent.trim() ?? '';
+  const raiz = documento.documentElement;
+  const cabecera = hijos(raiz, 'cabecera')[0];
+  if (valor(cabecera, 'codigoDocumentoSector') !== '1' || valor(cabecera, 'codigoMoneda') !== '1') {
+    throw new Error('Usa un XML SIAT de compra y venta en bolivianos.');
+  }
+  const centavos = monto => {
+    if (!/^\d+(?:\.\d{1,2}0*)?$/.test(monto)) throw new Error('El XML contiene un importe inválido.');
+    const resultado = precioCentavos(monto);
+    if (!Number.isSafeInteger(resultado)) throw new Error('El importe del XML es demasiado grande.');
+    return resultado;
+  };
+  const cabeceraFactura = {
+    proveedor: valor(cabecera, 'razonSocialEmisor'), nit: valor(cabecera, 'nitEmisor'),
+    numero: valor(cabecera, 'numeroFactura'), fecha: valor(cabecera, 'fechaEmision').slice(0, 10),
+    cuf: valor(cabecera, 'cuf')
+  };
+  if (Object.values(cabeceraFactura).some(campo => !campo)) throw new Error('La cabecera del XML está incompleta.');
+  const lineas = hijos(raiz, 'detalle').map((detalle, indice) => {
+    const cantidad = Number(valor(detalle, 'cantidad'));
+    const nombre = valor(detalle, 'descripcion');
+    if (!nombre || !Number.isSafeInteger(cantidad) || cantidad < 1 || cantidad > 1000000000
+      || valor(detalle, 'unidadMedida') === '58') {
+      throw new Error('Línea ' + (indice + 1) + '. El inventario requiere productos en unidades enteras.');
+    }
+    return { nombre, cantidad, subtotal: centavos(valor(detalle, 'subTotal')),
+      codigoProveedor: valor(detalle, 'codigoProducto') };
+  });
+  if (!lineas.length || lineas.length > 500) throw new Error('La factura debe tener entre 1 y 500 productos.');
+  if (lineas.reduce((suma, linea) => suma + linea.subtotal, 0) !== centavos(valor(cabecera, 'montoTotal'))) {
+    throw new Error('El total del XML difiere de los subtotales. Registra la factura manualmente con sus importes netos.');
+  }
+  return { ...cabeceraFactura, lineas };
+}
+
+async function importarFacturaXml(evento) {
+  const selector = evento.currentTarget;
+  const archivo = selector.files[0];
+  if (!archivo) return;
+  selector.disabled = true;
+  try {
+    const { productos } = leer();
+    if (archivo.size > 5 * 1024 * 1024) throw new Error('Selecciona un XML de hasta 5 MB.');
+    const { lineas, cuf, ...cabecera } = leerFacturaXml(await archivo.text());
+    const formulario = $('formFactura');
+    for (const [campo, valor] of Object.entries(cabecera)) formulario.elements.namedItem(campo).value = valor;
+    formulario.dataset.cuf = cuf;
+    $('facturaLineas').replaceChildren();
+    for (const linea of lineas) {
+      const nombre = linea.nombre.normalize('NFKC').toLowerCase();
+      const producto = productos.find(p => p.nombre.normalize('NFKC').toLowerCase() === nombre);
+      agregarLineaFactura({ ...linea, codigo: producto?.codigo });
+    }
+    actualizarTotalFactura();
+    $('avisoFactura').textContent = 'Productos leídos: ' + lineas.length + '. Revisa los códigos y subtotales antes de guardar.';
+  } catch (error) {
+    $('avisoFactura').textContent = error.message;
+  } finally {
+    selector.disabled = false;
+    selector.value = '';
+  }
+}
+
+async function guardarFactura(evento) {
+  evento.preventDefault();
+  const formulario = evento.currentTarget;
+  try {
+    const { productos } = leer();
+    const campos = Object.fromEntries(['proveedor', 'nit', 'numero', 'fecha']
+      .map(nombre => [nombre, formulario.elements.namedItem(nombre).value]));
+    const lineas = Array.from($('facturaLineas').children).map(fila => {
+      const campo = nombre => fila.querySelector('[name="' + nombre + '"]');
+      const codigo = campo('codigo').value.trim().toUpperCase();
+      const producto = productos.find(p => p.codigo === codigo);
+      if (codigo && !producto) throw new Error('Revisa el código de producto ' + codigo + '.');
+      return { producto: producto?.id ?? '', nombre: campo('nombre').value,
+        cantidad: campo('cantidad').valueAsNumber, subtotal: precioCentavos(campo('subtotal').value),
+        codigoProveedor: fila.dataset.codigoProveedor };
+    });
+    await guardarInventario({ accion: 'facturaCompra', ...campos, cuf: formulario.dataset.cuf, lineas });
+    formulario.reset();
+    delete formulario.dataset.cuf;
+    formulario.elements.namedItem('fecha').value = hoy();
+    $('facturaLineas').replaceChildren();
+    agregarLineaFactura();
+    actualizarTotalFactura();
+    actualizar();
+    $('avisoFactura').textContent = 'Factura guardada. Se actualizaron las existencias de todos sus productos.';
+  } catch (error) {
+    $('avisoFactura').textContent = error.message;
+  }
 }
 
 function opciones(id, texto, productos, etiqueta) {
@@ -675,16 +637,132 @@ function tarjetas(id, valores) {
   }));
 }
 
+const columnasCatalogo = ['nombre', 'codigo_original', 'compatibilidad', 'ubicacion', 'stock_minimo', 'stock', 'costo_unitario'];
+
+function stockBajo(producto) {
+  return producto.stock <= (producto.minimo ?? 0);
+}
+
+function descargar(nombre, contenido, tipo) {
+  const url = URL.createObjectURL(new Blob([contenido], { type: tipo }));
+  const enlace = document.createElement('a');
+  enlace.href = url;
+  enlace.download = nombre;
+  enlace.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function descargarCsv(nombre, filas) {
+  const contenido = filas.map(fila => fila.map(valor => {
+    let texto = String(valor ?? '');
+    if (typeof valor === 'string' && /^[\s]*[=+\-@]/.test(texto)) texto = "'" + texto;
+    return '"' + texto.replaceAll('"', '""') + '"';
+  }).join(';')).join('\r\n');
+  descargar(nombre, '\uFEFF' + contenido, 'text/csv;charset=utf-8');
+}
+
+function leerCsv(texto) {
+  const fuente = texto.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const separador = fuente.split('\n', 1)[0].includes(';') ? ';' : ',';
+  const filas = [];
+  let fila = [];
+  let campo = '';
+  let entreComillas = false;
+  let cerrado = false;
+  for (let i = 0; i <= fuente.length; i++) {
+    const caracter = fuente[i] ?? '\n';
+    if (entreComillas) {
+      if (caracter !== '"') campo += caracter;
+      else if (fuente[i + 1] === '"') {
+        campo += '"';
+        i++;
+      } else {
+        entreComillas = false;
+        cerrado = true;
+      }
+      continue;
+    }
+    if (caracter === separador || caracter === '\n') {
+      fila.push(campo.trim());
+      campo = '';
+      cerrado = false;
+      if (caracter === '\n') {
+        if (fila.some(Boolean)) filas.push(fila);
+        fila = [];
+      }
+    } else if (caracter === '"' && !campo && !cerrado) {
+      entreComillas = true;
+    } else if (cerrado || caracter === '"') {
+      throw new Error('El archivo contiene un campo CSV con comillas incorrectas.');
+    } else {
+      campo += caracter;
+    }
+  }
+  if (entreComillas) throw new Error('El archivo contiene un campo sin cerrar.');
+  return filas;
+}
+
+async function importarCatalogo(evento) {
+  evento.preventDefault();
+  const formulario = evento.currentTarget;
+  try {
+    const archivo = formulario.elements.archivo.files[0];
+    if (!archivo || archivo.size > 5 * 1024 * 1024) throw new Error('Selecciona un CSV de hasta 5 MB.');
+    const [encabezado, ...filas] = leerCsv(await archivo.text());
+    if (!encabezado || encabezado.join(',').toLowerCase() !== columnasCatalogo.join(',')) {
+      throw new Error('Usa los encabezados de la plantilla de catálogo.');
+    }
+    const productos = filas.map((fila, indice) => {
+      const [nombre, original, compatibilidad, ubicacion, minimo, stock, costo] = fila;
+      if (fila.length !== columnasCatalogo.length || [minimo, stock].some(valor => !/^\d*$/.test(valor))
+        || !/^(?:\d+(?:[.,]\d{1,2})?)?$/.test(costo)) {
+        throw new Error('Revisa las columnas y los importes de la fila de datos ' + (indice + 1) + '.');
+      }
+      return { nombre, original, compatibilidad, ubicacion, minimo: Number(minimo), stock: Number(stock),
+        precio: precioCentavos(costo.replace(',', '.')) };
+    });
+    await guardarInventario({ accion: 'importar', filas: productos });
+    formulario.reset();
+    actualizar();
+    avisar('Productos importados: ' + productos.length + '.');
+  } catch (error) {
+    avisar(error.message, true);
+  }
+}
+
+function exportarSaldos() {
+  descargarCsv('saldos.csv', [
+    ['codigo', ...columnasCatalogo, 'valor_stock'],
+    ...leer().productos.map(p => [p.codigo, p.nombre, p.original, p.compatibilidad, p.ubicacion,
+      p.minimo ?? 0, p.stock, p.stock ? (p.valor / p.stock / 100).toFixed(2) : '0.00',
+      (p.valor / 100).toFixed(2)])
+  ]);
+}
+
+function exportarMovimientos() {
+  const { productos, movimientos } = leer();
+  const codigos = new Map(productos.map(p => [p.id, p.codigo]));
+  descargarCsv('movimientos.csv', [
+    ['movimiento', 'fecha', 'codigo', 'tipo', 'unidades', 'costo', 'ingreso', 'usuario', 'referencia', 'motivo'],
+    ...movimientos.map((m, indice) => [indice + 1, m.fecha, codigos.get(m.producto), tipos[m.tipo], m.cantidad,
+      (m.costo / 100).toFixed(2), (m.ingreso / 100).toFixed(2), m.actor,
+      m.referencia === undefined ? '' : m.referencia + 1, m.motivo])
+  ]);
+}
+
 function totales(movimientos) {
   const total = { unidades: 0, compras: 0, ventas: 0, costoVentas: 0, otrasSalidas: 0 };
   for (const m of movimientos) {
     if (m.tipo === 'compra') {
       total.compras += m.costo;
-    } else if (m.tipo === 'venta') {
-      total.unidades += m.cantidad;
-      total.ventas += m.ingreso;
-      total.costoVentas += m.costo;
-    } else {
+    } else if (m.tipo === 'venta' || m.tipo === 'devolucionVenta') {
+      const signo = m.tipo === 'venta' ? 1 : -1;
+      total.unidades += signo * m.cantidad;
+      total.ventas += signo * m.ingreso;
+      total.costoVentas += signo * m.costo;
+    } else if (m.tipo === 'devolucionCompra') {
+      total.compras -= m.costo;
+    } else if (m.tipo !== 'ajusteEntrada') {
       total.otrasSalidas += m.costo;
     }
   }
@@ -700,33 +778,57 @@ function actualizar() {
     return;
   }
 
-  const { productos, movimientos } = datos;
+  const { productos, movimientos, facturas = [] } = datos;
   const nombres = new Map(productos.map(p => [p.id, etiquetaProducto(p)]));
+  const facturasPorId = new Map(facturas.map(f => [f.id, f]));
   const historial = movimientos.slice().reverse();
+  const devueltas = new Map();
+  for (const m of movimientos) {
+    if (m.tipo === 'devolucionVenta' || m.tipo === 'devolucionCompra') {
+      devueltas.set(m.referencia, (devueltas.get(m.referencia) ?? 0) + m.cantidad);
+    }
+  }
+  const devolucion = (m, indice) => botonDevolucion(devueltas.get(indice) ?? 0, m, indice, nombres.get(m.producto));
   opciones('productoCompra', 'Nuevo producto', buscarProductos(productos, 'buscarCompra'), etiquetaProducto);
   opciones('productoSalida', 'Selecciona un producto',
     buscarProductos(productos, 'buscarSalida').filter(p => p.stock > 0),
     p => `${etiquetaProducto(p)} (${p.stock} disponibles)`);
   campos();
 
-  tabla('listaCompras', ['Fecha', 'Producto', 'Unidades', 'Costo unitario', 'Costo total', 'Acciones'],
-    historial.flatMap((m, i) => m.tipo === 'compra' ? [
-      [m.fecha, nombres.get(m.producto), m.cantidad, dinero(m.costo / m.cantidad), dinero(m.costo),
-        botonCompra(m, movimientos.length - 1 - i, productos, nombres.get(m.producto))]
-    ] : []));
+  $('productosFactura').replaceChildren(...productos.map(p => new Option(p.nombre, p.codigo)));
+  tabla('listaFacturas', ['Fecha', 'N.º de factura', 'Proveedor', 'NIT', 'Total', 'Usuario'],
+    facturas.slice().reverse().map(f => [f.fecha, f.numero, f.proveedor, f.nit || '—', dinero(f.total), f.actor]),
+    'Todavía no hay facturas de compra.');
+  tabla('listaCompras', ['Fecha', 'Factura', 'Producto', 'Unidades', 'Costo unitario', 'Costo total', 'Modificar', 'Devolución'],
+    historial.flatMap((m, i) => {
+      if (m.tipo !== 'compra') return [];
+      const indice = movimientos.length - 1 - i;
+      const factura = facturasPorId.get(m.factura);
+      return [[m.fecha, factura ? factura.numero + ' · ' + factura.proveedor : '—',
+        nombres.get(m.producto), m.cantidad, dinero(m.costo / m.cantidad), dinero(m.costo),
+        estado.administrador && !m.factura && !devueltas.has(indice)
+          ? botonCompra(m, indice, productos, nombres.get(m.producto)) : '—',
+        devolucion(m, indice)]];
+    }));
 
-  const columnas = ['Fecha', 'Producto', 'Movimiento', 'Unidades', 'Ingreso', 'Costo', 'Ganancia bruta'];
-  const filas = lista => lista.map(m => [
-    m.fecha, nombres.get(m.producto), tipos[m.tipo], m.cantidad, dinero(m.ingreso),
-    dinero(m.costo), m.tipo === 'venta' ? dinero(m.ingreso - m.costo) : '—'
+  const columnas = ['Fecha', 'Producto', 'Movimiento', 'Unidades', 'Ingreso', 'Costo', 'Ganancia bruta', 'Usuario'];
+  const filas = lista => lista.map(m => {
+    const devolucionVenta = m.tipo === 'devolucionVenta';
+    const signo = devolucionVenta ? -1 : 1;
+    const ganancia = m.tipo === 'venta' || devolucionVenta ? dinero(signo * (m.ingreso - m.costo)) : '—';
+    return [m.fecha, nombres.get(m.producto), tipos[m.tipo], m.cantidad, dinero(signo * m.ingreso),
+      dinero(signo * m.costo), ganancia, m.actor ?? '—'];
+  });
+  const salidas = historial.flatMap((m, i) => m.tipo === 'compra' ? [] : [
+    [...filas([m])[0], m.tipo === 'venta' ? devolucion(m, movimientos.length - 1 - i) : '—']
   ]);
-  tabla('listaSalidas', columnas, filas(historial.filter(m => m.tipo !== 'compra')));
+  tabla('listaSalidas', [...columnas, 'Devolución'], salidas);
 
   const productosVentas = buscarProductos(productos, 'buscarVentas');
   opciones('productoVentas', 'Todos los resultados', productosVentas, etiquetaProducto);
   const filtroVentas = $('productoVentas').value;
   const idsVentas = new Set(filtroVentas ? [filtroVentas] : productosVentas.map(p => p.id));
-  const ventas = historial.filter(m => m.tipo === 'venta' && idsVentas.has(m.producto));
+  const ventas = historial.filter(m => ['venta', 'devolucionVenta'].includes(m.tipo) && idsVentas.has(m.producto));
   const totalVentas = totales(ventas);
   tarjetas('resumenVentas', [
     ['Unidades vendidas', totalVentas.unidades],
@@ -734,21 +836,28 @@ function actualizar() {
     ['Costo de lo vendido', dinero(totalVentas.costoVentas)],
     ['Ganancia bruta', dinero(totalVentas.ventas - totalVentas.costoVentas)]
   ]);
-  tabla('listaVentas', ['Fecha', 'Producto', 'Unidades', 'Precio unitario', 'Ingreso', 'Costo', 'Ganancia bruta'],
-    ventas.map(m => [m.fecha, nombres.get(m.producto), m.cantidad, dinero(m.ingreso / m.cantidad),
-      dinero(m.ingreso), dinero(m.costo), dinero(m.ingreso - m.costo)]),
+  tabla('listaVentas', ['Fecha', 'Producto', 'Movimiento', 'Unidades', 'Precio unitario', 'Ingreso', 'Costo', 'Ganancia bruta'],
+    ventas.map(m => {
+      const signo = m.tipo === 'venta' ? 1 : -1;
+      return [m.fecha, nombres.get(m.producto), tipos[m.tipo], signo * m.cantidad, dinero(m.ingreso / m.cantidad),
+        dinero(signo * m.ingreso), dinero(signo * m.costo), dinero(signo * (m.ingreso - m.costo))];
+    }),
     'Sin ventas registradas para esta selección.');
 
   tarjetas('resumenSaldos', [
     ['Productos registrados', productos.length],
+    ['Productos con stock bajo', productos.filter(stockBajo).length],
     ['Unidades disponibles', productos.reduce((suma, p) => suma + p.stock, 0)],
     ['Valor del inventario', dinero(productos.reduce((suma, p) => suma + p.valor, 0))]
   ]);
-  tabla('listaSaldos', ['Código', 'Producto', 'Unidades iniciales', 'Unidades disponibles', 'Costo promedio unitario',
-    'Valor en stock', 'Acciones'],
-    buscarProductos(productos, 'buscar').map(p =>
-      [p.codigo, p.nombre, p.saldoInicial ?? '—', p.stock, p.stock ? dinero(p.valor / p.stock) : '—',
-        dinero(p.valor), botonAjuste(p)]),
+  tabla('listaSaldos', ['Código', 'Producto', 'Código original', 'Compatibilidad', 'Ubicación', 'Mínimo',
+    'Unidades disponibles', 'Costo promedio unitario', 'Valor en stock', 'Modificar', 'Ajuste'],
+    buscarProductos(productos, 'buscar').filter(p => !$('soloBajo').checked || stockBajo(p)).map(p =>
+      [p.codigo, p.nombre, p.original ?? '', p.compatibilidad ?? '', p.ubicacion ?? '', p.minimo ?? 0,
+        stockBajo(p) ? p.stock + ' · Bajo' : p.stock, p.stock ? dinero(p.valor / p.stock) : '—',
+        dinero(p.valor), estado.administrador ? botonAjuste(p) : '—',
+        estado.administrador ? botonAccion('Ajustar', 'Ajustar existencias de ' + p.nombre, () =>
+          abrirOperacion('ajuste', 'Ajuste de ' + p.nombre, { producto: p.id, stock: p.stock })) : '—']),
     'No hay productos para mostrar.');
 
   const porDia = historial.filter(m => m.fecha === $('fecha').value);
@@ -758,14 +867,14 @@ function actualizar() {
     ['Ventas del día', dinero(dia.ventas)],
     ['Costo de lo vendido', dinero(dia.costoVentas)],
     ['Ganancia bruta', dinero(dia.ventas - dia.costoVentas)],
-    ['Costo de mermas y uso interno', dinero(dia.otrasSalidas)]
+    ['Costo de otras salidas', dinero(dia.otrasSalidas)]
   ]);
   tabla('listaDiario', columnas, filas(porDia), 'Sin movimientos para esta fecha.');
 
   const desde = $('desde').value;
   const hasta = $('hasta').value;
   const titulos = ['Producto', 'Unidades vendidas', 'Compras', 'Ventas', 'Costo de lo vendido',
-    'Ganancia bruta', 'Mermas y uso interno', 'Margen bruto'];
+    'Ganancia bruta', 'Otras salidas', 'Margen bruto'];
   if (desde && hasta && desde > hasta) {
     tabla('listaProductos', titulos, [], 'La fecha inicial debe ser anterior o igual a la final.');
     return;
@@ -799,10 +908,48 @@ for (const boton of botones) {
 }
 
 $('compra').addEventListener('submit', evento => registrar(evento, true));
+$('abrirFactura').addEventListener('click', evento => {
+  const panel = $('nuevaFactura');
+  const abrir = panel.hidden;
+  panel.hidden = !abrir;
+  evento.currentTarget.setAttribute('aria-expanded', String(abrir));
+});
+$('formFactura').addEventListener('submit', guardarFactura);
+$('agregarLineaFactura').addEventListener('click', () => {
+  agregarLineaFactura()?.querySelector('[name="codigo"]').focus();
+});
+$('archivoFactura').addEventListener('change', importarFacturaXml);
+$('formFactura').elements.namedItem('fecha').value = hoy();
+$('formFactura').elements.namedItem('fecha').max = hoy();
+agregarLineaFactura();
+actualizarTotalFactura();
 $('formEditarCompra').addEventListener('submit', guardarCompra);
 $('cancelarCompra').addEventListener('click', () => $('editarCompra').close());
 $('salida').addEventListener('submit', evento => registrar(evento, false));
 $('formAjuste').addEventListener('submit', guardarAjuste);
+$('formOperacion').addEventListener('submit', guardarOperacion);
+$('cantidadOperacion').addEventListener('input', mostrarPrecioAjuste);
+$('cancelarOperacion').addEventListener('click', () => $('operacion').close());
+$('soloBajo').addEventListener('change', actualizar);
+$('importar').addEventListener('submit', importarCatalogo);
+$('plantilla').addEventListener('click', () => descargarCsv('plantilla-catalogo.csv', [columnasCatalogo]));
+for (const [id, exportar] of [['exportarSaldos', exportarSaldos], ['exportarMovimientos', exportarMovimientos]]) {
+  $(id).addEventListener('click', () => {
+    try {
+      exportar();
+    } catch (error) {
+      avisar(error.message, true);
+    }
+  });
+}
+$('exportarAuditoria').addEventListener('click', async () => {
+  try {
+    const auditoria = await solicitarInventario(undefined, '/api/auditoria');
+    descargar('auditoria.json', JSON.stringify(auditoria, null, 2), 'application/json;charset=utf-8');
+  } catch (error) {
+    avisar(error.message, true);
+  }
+});
 $('cancelarAjuste').addEventListener('click', () => $('ajusteInicial').close());
 $('productoCompra').addEventListener('change', campos);
 $('motivo').addEventListener('change', campos);
@@ -820,9 +967,7 @@ if (location.protocol === 'file:') {
   avisar('Abre el inventario desde http://127.0.0.1:3000 con el servidor iniciado.', true);
 } else {
   avisar('Cargando inventario…');
-  cargarInventario().then(() => {
-    if (estado) avisar('');
-  });
+  cargarInventario();
 }
 </script>
 </body>
