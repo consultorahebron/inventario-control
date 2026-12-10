@@ -83,7 +83,7 @@
       <template id="plantillaLineaFactura">
         <fieldset class="factura-linea">
           <legend>Producto</legend>
-          <label>Código interno existente <input name="codigo" list="productosFactura" placeholder="Ej. REP-0001"></label>
+          <label>Código interno <input name="codigo" list="productosFactura" placeholder="Automático al guardar"></label>
           <label>Nombre del producto <input name="nombre" maxlength="100" required></label>
           <label>Unidades <input name="cantidad" type="number" min="1" max="1000000000" step="1" required></label>
           <label>Subtotal neto (Bs) <input name="subtotal" type="number" min="0" step="0.01" required></label>
@@ -458,7 +458,30 @@ async function registrar(evento, esCompra) {
     avisar(error.message || 'No se pudo guardar el movimiento.', true);
   }
 }
+function actualizarCodigosFactura() {
+  if (!estado) return;
+  let ultimoCodigo = 0;
+  const codigos = new Map();
+  const clave = nombre => nombre.trim().normalize('NFKC').toLowerCase();
+  for (const producto of estado.datos.productos) {
+    const serie = /^REP-(\d+)$/.exec(producto.codigo);
+    if (serie) ultimoCodigo = Math.max(ultimoCodigo, Number(serie[1]));
+    codigos.set(clave(producto.nombre), producto.codigo);
+  }
+  for (const fila of $('facturaLineas').children) {
+    const codigo = fila.querySelector('[name="codigo"]');
+    const nombre = clave(fila.querySelector('[name="nombre"]').value);
+    codigo.placeholder = 'Automático al guardar';
+    if (codigo.value.trim() || !nombre) continue;
+    if (!codigos.has(nombre)) {
+      codigos.set(nombre, 'REP-' + String(++ultimoCodigo).padStart(4, '0'));
+    }
+    codigo.placeholder = codigos.get(nombre);
+  }
+}
+
 function actualizarTotalFactura() {
+  actualizarCodigosFactura();
   const total = Array.from($('facturaLineas').querySelectorAll('[name="subtotal"]'))
     .reduce((suma, campo) => suma + (precioCentavos(campo.value) || 0), 0);
   $('totalFactura').textContent = 'Total factura: ' + dinero(total);
@@ -483,7 +506,11 @@ function agregarLineaFactura(linea = {}) {
     if (producto) campo('nombre').value = producto.nombre;
   };
   elegirProducto();
-  campo('codigo').addEventListener('input', elegirProducto);
+  campo('codigo').addEventListener('input', () => {
+    elegirProducto();
+    actualizarCodigosFactura();
+  });
+  campo('nombre').addEventListener('input', actualizarCodigosFactura);
   campo('subtotal').addEventListener('input', actualizarTotalFactura);
   fila.querySelector('[data-quitar]').addEventListener('click', () => {
     fila.remove();
@@ -796,6 +823,7 @@ function actualizar() {
   campos();
 
   $('productosFactura').replaceChildren(...productos.map(p => new Option(p.nombre, p.codigo)));
+  actualizarCodigosFactura();
   tabla('listaFacturas', ['Fecha', 'N.º de factura', 'Proveedor', 'NIT', 'Total', 'Usuario'],
     facturas.slice().reverse().map(f => [f.fecha, f.numero, f.proveedor, f.nit || '—', dinero(f.total), f.actor]),
     'Todavía no hay facturas de compra.');
