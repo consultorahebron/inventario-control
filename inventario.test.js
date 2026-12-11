@@ -180,4 +180,18 @@ test('la API protege el acceso, evita ventas concurrentes y guarda facturas comp
   assert.equal(repetida.codigo, 400);
   assert.match(repetida.datos.error, /ya está registrada/);
   assert.equal(fila.version, 3);
+
+  const vaciar = { accion: 'vaciarInventario', confirmacion: 'VACIAR', version: 3 };
+  assert.equal((await peticion(vaciar, 'operador')).codigo, 403);
+  assert.equal((await peticion({ ...vaciar, confirmacion: '' })).codigo, 400);
+  assert.equal((await peticion({ ...vaciar, version: 2 })).codigo, 409);
+  assert.equal(fila.datos.facturas.length, 1);
+  assert.equal((await peticion(vaciar)).codigo, 200);
+  assert.deepEqual(fila.datos, { productos: [], movimientos: [], facturas: [], auditoria: [] });
+  assert.equal(fila.version, 4);
+  assert.equal((await peticion(vaciar)).codigo, 409);
+
+  const nueva = await peticion({ ...factura, version: 4 });
+  assert.equal(nueva.codigo, 200);
+  assert.deepEqual(fila.datos.productos.map(p => p.codigo), ['REP-0001', 'REP-0002']);
 });

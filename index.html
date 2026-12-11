@@ -163,6 +163,11 @@
       <p>Importa productos nuevos. Guarda el archivo de Excel como CSV UTF-8 antes de cargarlo.</p>
     </div>
     <div id="listaSaldos" class="tabla"></div>
+    <details data-admin hidden>
+      <summary>Vaciar inventario</summary>
+      <p>Elimina todos los productos, existencias, facturas, movimientos y registros de auditoría.</p>
+      <button type="button" id="vaciarInventario">Vaciar inventario</button>
+    </details>
     <dialog id="ajusteInicial" aria-labelledby="tituloAjuste">
       <h3 id="tituloAjuste">Modificar producto</h3>
       <form id="formAjuste">
@@ -985,6 +990,25 @@ $('productoVentas').addEventListener('change', actualizar);
 for (const id of ['buscar', 'buscarCompra', 'buscarSalida', 'buscarVentas', 'fecha', 'desde', 'hasta']) {
   $(id).addEventListener('input', actualizar);
 }
+$('vaciarInventario').addEventListener('click', async evento => {
+  const boton = evento.currentTarget;
+  if (!estado?.administrador || guardando) return;
+  const confirmacion = window.prompt(
+    'El borrado es permanente. Escribe VACIAR para confirmar.'
+  );
+  if (confirmacion !== 'VACIAR') return;
+  boton.disabled = true;
+  try {
+    await guardarInventario({ accion: 'vaciarInventario', confirmacion });
+    actualizar();
+    avisar('Inventario vacío. Ya puedes cargar los datos del taller.');
+  } catch (error) {
+    avisar(error.message, true);
+  } finally {
+    boton.disabled = false;
+  }
+});
+
 $('todo').addEventListener('click', () => {
   $('desde').value = '';
   $('hasta').value = '';

@@ -115,6 +115,9 @@ function aplicar(datos, entrada, actor, administrador, ahora = new Date()) {
     throw Object.assign(new Error('Esta operación requiere permisos de administrador.'), { estado: 403 });
   }
   switch (accion) {
+    case 'vaciarInventario':
+      if (entrada.confirmacion !== 'VACIAR') throw new Error('Escribe VACIAR para confirmar el borrado.');
+      return { productos: [], movimientos: [], facturas: [], auditoria: [] };
     case 'movimiento': {
       const { tipo } = entrada;
       if (!['compra', 'venta', 'merma', 'uso'].includes(tipo)) throw new Error('Movimiento desconocido.');
